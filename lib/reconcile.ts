@@ -1,5 +1,10 @@
 import * as XLSX from "xlsx";
-import { formatDateDDMMYYYY, normalizeAwb, ScannedItem } from "@/lib/storage";
+import {
+  formatDateDDMMYYYY,
+  isTruncatedScientific,
+  normalizeAwb,
+  ScannedItem,
+} from "@/lib/storage";
 
 export interface ParsedSpreadsheet {
   fileName: string;
@@ -26,18 +31,21 @@ export interface ReconciliationResult {
   matched: MatchedRecord[];
   dispute: DisputeRecord[];
   extra: ScannedItem[];
+  truncatedSciCount: number;
 }
 
+// Note: "order id" intentionally excluded to prevent mis-mapping Order ID as AWB
 export const AWB_COLUMN_KEYWORDS = [
   "awb number",
-  "awb",
+  "waybill no",
   "waybill",
+  "awb",
+  "tracking number",
   "tracking",
   "airway",
   "cn no",
   "docket",
   "barcode",
-  "order id",
 ];
 
 export const ORDER_ID_KEYWORDS = [
@@ -46,6 +54,7 @@ export const ORDER_ID_KEYWORDS = [
   "order no",
   "order number",
   "orderid",
+  "reference no",
   "reference",
 ];
 
@@ -56,16 +65,40 @@ export const STATUS_KEYWORDS = [
   "status",
 ];
 
+/**
+ * Exact case-insensitive header match first, then substring match.
+ */
 export function detectColumn(
   headers: string[],
   keywords: string[],
   fallback = ""
 ): string {
+  const normalized = headers.map((h) => ({ orig: h, low: h.toLowerCase().trim() }));
   for (const kw of keywords) {
-    const match = headers.find((h) => h.toLowerCase().includes(kw));
-    if (match) return match;
+    const exact = normalized.find((h) => h.low === kw);
+    if (exact) return exact.orig;
+  }
+  for (const kw of keywords) {
+    const match = normalized.find((h) => h.low.includes(kw));
+    if (match) return match.orig;
   }
   return fallback;
+}
+
+/**
+ * Checks whether a column contains Excel-corrupted scientific notation AWBs (e.g. 4.95788E+13).
+ */
+export function countTruncatedSciInColumn(
+  rows: Record<string, unknown>[],
+  col: string
+): number {
+  if (!col) return 0;
+  let count = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const raw = String(rows[i][col] ?? "").trim();
+    if (raw && isTruncatedScientific(raw)) count += 1;
+  }
+  return count;
 }
 
 export async function parseSpreadsheetFile(
@@ -111,7 +144,7 @@ export function extractScannedItemsFromSheet(
   for (let i = 0; i < parsed.rows.length; i++) {
     const row = parsed.rows[i];
     const awb = normalizeAwb(String(row[awbCol] ?? ""));
-    if (!awb || seen.has(awb)) continue;
+    if (!awb || seen.has(awb) || isTruncatedScientific(awb)) continue;
     seen.add(awb);
 
     const scanDate = dateCol ? String(row[dateCol] ?? "").trim() : "";
@@ -125,6 +158,10 @@ export function extractScannedItemsFromSheet(
       scanTime,
       dateFormatted: `${scanDate} ${scanTime}`.trim() || "Imported",
       status: "RECEIVED",
+      syncStatus: "LOCAL",
+      syncedAt: null,
+      syncError: null,
+      syncAttempts: 0,
     });
   }
 
@@ -150,7 +187,7 @@ export function reconcileAwbs(params: {
   for (let i = 0; i < scannedItems.length; i++) {
     const item = scannedItems[i];
     const awb = normalizeAwb(item.awb);
-    if (!awb || scannedSet.has(awb)) continue;
+    if (!awb || scannedSet.has(awb) || isTruncatedScientific(awb)) continue;
     scannedSet.add(awb);
     scannedLookup.set(awb, { ...item, awb });
   }
@@ -158,11 +195,17 @@ export function reconcileAwbs(params: {
   const courierSet = new Set<string>();
   const matched: MatchedRecord[] = [];
   const dispute: DisputeRecord[] = [];
+  let truncatedSciCount = 0;
 
   for (let i = 0; i < courierRows.length; i++) {
     const row = courierRows[i];
     const awb = normalizeAwb(String(row[awbCol] ?? ""));
-    if (!awb || courierSet.has(awb)) continue;
+    if (!awb) continue;
+    if (isTruncatedScientific(awb)) {
+      truncatedSciCount += 1;
+      continue;
+    }
+    if (courierSet.has(awb)) continue;
     courierSet.add(awb);
 
     const orderId = orderIdCol ? String(row[orderIdCol] ?? "").trim() : "";
@@ -193,6 +236,7 @@ export function reconcileAwbs(params: {
     matched,
     dispute,
     extra,
+    truncatedSciCount,
   };
 }
 
