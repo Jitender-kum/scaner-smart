@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: rto-guard-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start -- -H 0.0.0.0 -p $PORT
+    healthCheckPath: /api/health?lite=1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: RTO_SYNC_PASSCODE
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_EMAIL
+        sync: false
+      - key: GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY
+        sync: false
+      - key: NIMBUS_PANELS_JSON
+        sync: false
+      - key: RTO_DEFAULT_SHEET_ID
+        sync: false
+      - key: RTO_DEFAULT_SHEET_TAB
+        value: RTO_Scans

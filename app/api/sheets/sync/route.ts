@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkOptionalPasscode, handleCorsOptions, withCors } from "@/lib/apiSecurity";
 import {
   appendSheetRows,
   ensureHeaderRow,
@@ -12,6 +13,10 @@ import { isValidSheetId } from "@/lib/sheetConfig";
 import { isTruncatedScientific, normalizeAwb } from "@/lib/storage";
 
 export const runtime = "nodejs";
+
+export function OPTIONS(req: NextRequest) {
+  return handleCorsOptions(req);
+}
 
 interface SyncItemPayload {
   id: string;
@@ -66,18 +71,10 @@ function isValidIsoDate(val: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(val);
 }
 
-function checkOptionalPasscode(req: NextRequest): void {
-  const expected = process.env.RTO_SYNC_PASSCODE?.trim() || "";
-  if (!expected) return;
-  const provided = req.headers.get("x-rto-passcode")?.trim() || "";
-  if (provided !== expected) {
-    throw new SheetApiError("AUTH_CONFIG", "Invalid or missing sync passcode.", 401);
-  }
-}
-
 export async function POST(req: NextRequest) {
   try {
-    checkOptionalPasscode(req);
+    const authErr = checkOptionalPasscode(req);
+    if (authErr) return authErr;
 
     const body = (await req.json().catch(() => null)) as SyncRequestBody | null;
     if (!body) {
@@ -169,14 +166,17 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return NextResponse.json({
-        ok: true,
-        count: fetched.length,
-        totalInSheet: rows.length,
-        startDate: startDate || null,
-        endDate: endDate || null,
-        items: fetched,
-      });
+      return withCors(
+        NextResponse.json({
+          ok: true,
+          count: fetched.length,
+          totalInSheet: rows.length,
+          startDate: startDate || null,
+          endDate: endDate || null,
+          items: fetched,
+        }),
+        req
+      );
     }
 
     const meta = await getSpreadsheetMeta(sheetId);
@@ -188,24 +188,30 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "test") {
-      return NextResponse.json({
-        ok: true,
-        sheetTitle: meta.title,
-        tabName,
-        existingRowCount: existing.existingRowCount,
-      });
+      return withCors(
+        NextResponse.json({
+          ok: true,
+          sheetTitle: meta.title,
+          tabName,
+          existingRowCount: existing.existingRowCount,
+        }),
+        req
+      );
     }
 
     const items = Array.isArray(body.items) ? body.items : [];
     if (items.length === 0) {
-      return NextResponse.json({
-        ok: true,
-        syncedIds: [],
-        duplicateAwbs: [],
-        appendedCount: 0,
-        existingRowCount: existing.existingRowCount,
-        syncedAt: new Date().toISOString(),
-      });
+      return withCors(
+        NextResponse.json({
+          ok: true,
+          syncedIds: [],
+          duplicateAwbs: [],
+          appendedCount: 0,
+          existingRowCount: existing.existingRowCount,
+          syncedAt: new Date().toISOString(),
+        }),
+        req
+      );
     }
 
     if (items.length > 500) {
@@ -252,25 +258,34 @@ export async function POST(req: NextRequest) {
 
     await appendSheetRows(sheetId, tabName, rowsToAppend);
 
-    return NextResponse.json({
-      ok: true,
-      syncedIds,
-      duplicateAwbs,
-      appendedCount: rowsToAppend.length,
-      existingRowCount: existing.existingRowCount + rowsToAppend.length,
-      syncedAt,
-    });
+    return withCors(
+      NextResponse.json({
+        ok: true,
+        syncedIds,
+        duplicateAwbs,
+        appendedCount: rowsToAppend.length,
+        existingRowCount: existing.existingRowCount + rowsToAppend.length,
+        syncedAt,
+      }),
+      req
+    );
   } catch (err) {
     if (err instanceof SheetApiError) {
-      return NextResponse.json(
-        { ok: false, errorCode: err.code, error: err.message },
-        { status: err.status }
+      return withCors(
+        NextResponse.json(
+          { ok: false, errorCode: err.code, error: err.message },
+          { status: err.status }
+        ),
+        req
       );
     }
     const message = err instanceof Error ? err.message : "Unexpected sync error.";
-    return NextResponse.json(
-      { ok: false, errorCode: "UPSTREAM_ERROR", error: message },
-      { status: 500 }
+    return withCors(
+      NextResponse.json(
+        { ok: false, errorCode: "UPSTREAM_ERROR", error: message },
+        { status: 500 }
+      ),
+      req
     );
   }
 }

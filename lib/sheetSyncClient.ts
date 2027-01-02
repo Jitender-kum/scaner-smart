@@ -1,3 +1,4 @@
+import { apiHeaders, apiUrl } from "@/lib/apiClient";
 import { SheetConfig } from "@/lib/sheetConfig";
 import { ScannedItem, updateItemsSyncStatus } from "@/lib/storage";
 
@@ -32,9 +33,9 @@ export async function testSheetConnection(
   config: Pick<SheetConfig, "sheetId" | "tabName">
 ): Promise<TestConnectionResponse> {
   try {
-    const res = await fetch("/api/sheets/sync", {
+    const res = await fetch(apiUrl("/api/sheets/sync"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         action: "test",
         sheetId: config.sheetId,
@@ -77,9 +78,9 @@ export async function fetchSheetScans(params: {
 }): Promise<FetchSheetScansResult> {
   const { config, startDate = "", endDate = "" } = params;
   try {
-    const res = await fetch("/api/sheets/sync", {
+    const res = await fetch(apiUrl("/api/sheets/sync"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         action: "fetch",
         sheetId: config.sheetId,
@@ -120,6 +121,35 @@ export async function fetchSheetScans(params: {
       errorCode: "NETWORK",
       error: err instanceof Error ? err.message : "Network error (offline?).",
     };
+  }
+}
+
+export function isPart1CacheEnabled(): boolean {
+  return process.env.NEXT_PUBLIC_ENABLE_PART1_CACHE === "true";
+}
+
+/**
+ * Fire-and-forget Part 1 backend ingest hook (only active when
+ * NEXT_PUBLIC_ENABLE_PART1_CACHE=true). Never blocks camera scanning.
+ */
+export async function ingestScanToLocalCache(item: {
+  id: string;
+  awb: string;
+  scannedAt?: string;
+}): Promise<void> {
+  if (!isPart1CacheEnabled()) return;
+  try {
+    await fetch(apiUrl("/api/scans/ingest"), {
+      method: "POST",
+      headers: apiHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        scan_id: item.id,
+        raw_barcode: item.awb,
+        scanned_at: item.scannedAt,
+      }),
+    });
+  } catch {
+    // Non-blocking: localStorage remains the primary capture buffer
   }
 }
 
@@ -173,9 +203,9 @@ export async function syncPendingItems(params: {
       const chunk = targets.slice(i, i + SYNC_CHUNK_SIZE);
       const chunkIds = new Set(chunk.map((c) => c.id));
 
-      const res = await fetch("/api/sheets/sync", {
+      const res = await fetch(apiUrl("/api/sheets/sync"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: apiHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           action: "sync",
           sheetId: config.sheetId,

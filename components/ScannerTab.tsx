@@ -27,6 +27,7 @@ import {
   isSheetLinked,
   SheetConfig,
 } from "@/lib/sheetConfig";
+import { ingestScanToLocalCache } from "@/lib/sheetSyncClient";
 import {
   addScannedItem,
   clearScannedItems,
@@ -253,6 +254,12 @@ export default function ScannerTab({
       triggerHaptic(120);
 
       onItemsChange(result.items);
+      // Opt-in Part 1 backend ingest (no-op unless NEXT_PUBLIC_ENABLE_PART1_CACHE=true)
+      void ingestScanToLocalCache({
+        id: result.item.id,
+        awb: result.item.awb,
+        scannedAt: result.item.scannedAt,
+      });
       showToast({
         type: "success",
         message: `Scanned: ${result.item.awb} at ${result.item.scanTime}`,

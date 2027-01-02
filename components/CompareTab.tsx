@@ -20,6 +20,7 @@ import {
   Truck,
   UploadCloud,
 } from "lucide-react";
+import BatchReportsCard from "@/components/BatchReportsCard";
 import {
   AWB_COLUMN_KEYWORDS,
   countTruncatedSciInColumn,
@@ -234,7 +235,8 @@ export default function CompareTab({
     }
   };
 
-  const handleRunComparison = async () => {
+  const handleRunComparison = async (overrideScannedItems?: ScannedItem[]) => {
+    const itemsToCompare = overrideScannedItems ?? activeScannedItems;
     if (!courierSheet || !selectedAwbCol || progress.active) return;
 
     setParseError(null);
@@ -253,7 +255,7 @@ export default function CompareTab({
     await sleep(180);
 
     const computed = reconcileAwbs({
-      scannedItems: activeScannedItems,
+      scannedItems: itemsToCompare,
       courierRows: courierSheet.rows,
       awbCol: selectedAwbCol,
       orderIdCol,
@@ -270,6 +272,44 @@ export default function CompareTab({
     setResult(computed);
     setFilterView("dispute");
     setProgress({ active: false, percent: 0, label: "" });
+  };
+
+  const handleCompareWithSheet = async () => {
+    if (!linked || !courierSheet || !selectedAwbCol || fetchingSheet || progress.active) {
+      return;
+    }
+    setParseError(null);
+    setEmptyFetchNotice(null);
+    setFetchingSheet(true);
+    const res = await fetchSheetScans({
+      config: sheetConfig,
+      startDate,
+      endDate,
+    });
+    setFetchingSheet(false);
+
+    if (!res.ok) {
+      setParseError(res.error || "Failed to fetch scans from Google Sheet.");
+      return;
+    }
+
+    const rangeLabel =
+      startDate && endDate
+        ? `${formatShortDate(startDate)} – ${formatShortDate(endDate)}`
+        : "All Dates";
+    setHistoricalScans(null);
+    setSheetSource({
+      label: `Sheet • ${res.count} packet(s) • ${rangeLabel}`,
+      items: res.items,
+    });
+    if (res.count === 0) {
+      setEmptyFetchNotice(
+        res.totalInSheet === 0
+          ? `Sheet tab "${sheetConfig.tabName}" is currently empty (0 rows).`
+          : `0 scans found in ${rangeLabel} (${res.totalInSheet} total row(s) exist in the Sheet).`
+      );
+    }
+    await handleRunComparison(res.items);
   };
 
   const normalizedQuery = normalizeAwb(searchQuery);
@@ -302,6 +342,8 @@ export default function CompareTab({
 
   return (
     <div className="flex flex-col gap-4">
+      <BatchReportsCard />
+
       {/* Linked Google Sheet Status Hint */}
       {linked && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-950/20 px-3 py-2 text-[11px]">
@@ -638,19 +680,37 @@ export default function CompareTab({
             </p>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleRunComparison()}
-            disabled={progress.active || fetchingSheet || !selectedAwbCol}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-md transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {progress.active ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Play className="h-4 w-4 fill-current" />
+          <div className={linked ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : ""}>
+            <button
+              type="button"
+              onClick={() => void handleRunComparison()}
+              disabled={progress.active || fetchingSheet || !selectedAwbCol}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 shadow-md transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {progress.active ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4 fill-current" />
+              )}
+              {progress.active ? "Running Comparison..." : "Run Comparison"}
+            </button>
+
+            {linked && (
+              <button
+                type="button"
+                onClick={() => void handleCompareWithSheet()}
+                disabled={progress.active || fetchingSheet || !selectedAwbCol}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-sm font-semibold text-emerald-200 shadow-sm transition hover:bg-emerald-950/60 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {fetchingSheet ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Cloud className="h-4 w-4" />
+                )}
+                {fetchingSheet ? "Loading Sheet..." : "Compare with Sheet"}
+              </button>
             )}
-            {progress.active ? "Running Comparison..." : "Run Comparison"}
-          </button>
+          </div>
 
           {/* Animated Progress Bar */}
           {progress.active && (
